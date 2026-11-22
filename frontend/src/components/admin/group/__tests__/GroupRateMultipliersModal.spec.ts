@@ -35,7 +35,7 @@ async function selectUser() {
 }
 
 describe('GroupRateMultipliersModal new override validation', () => {
-  it.each(['', '0', '-1'])('does not add invalid rate %j', async (value) => {
+  it.each(['', '-1'])('does not add invalid rate %j', async (value) => {
     const wrapper = await selectUser()
     const input = wrapper.get('input[placeholder="1.0"]')
     await input.setValue('100')
@@ -47,7 +47,7 @@ describe('GroupRateMultipliersModal new override validation', () => {
     expect(mocks.batchSetGroupRateMultipliers).not.toHaveBeenCalled()
   })
 
-  it.each([0.25, 1])('saves positive rate %s', async (value) => {
+  it.each([0, 0.25, 1])('saves non-negative rate %s', async (value) => {
     const wrapper = await selectUser()
     await wrapper.get('input[placeholder="1.0"]').setValue(String(value))
     await wrapper.findAll('button').find(b => b.text() === 'common.add')!.trigger('click')

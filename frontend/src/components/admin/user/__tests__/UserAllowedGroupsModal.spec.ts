@@ -69,3 +69,16 @@ describe('UserAllowedGroupsModal load readiness', () => {
     expect(wrapper.emitted('success')).toHaveLength(1)
   })
 })
+
+it.each([['0', 0], ['', null]])('saves custom rate %j without confusing zero with clearing', async (input, expected) => {
+  const wrapper = await openDialog()
+  await flushPromises()
+  const field = wrapper.get('input[type="number"]')
+  expect(field.attributes('min')).toBe('0')
+  await field.setValue(input)
+  await wrapper.get('button.btn-primary').trigger('click')
+  await flushPromises()
+  expect(mocks.update).toHaveBeenCalledWith(1, {
+    allowed_groups: [7], restrict_public_groups: false, group_rates: { 7: expected }
+  })
+})

@@ -2352,7 +2352,20 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	platform string,
 	previousResponseCanMove bool,
 	useUpstreamTokenCost bool,
-) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+) (result *AccountSelectionResult, scheduleDecision OpenAIAccountScheduleDecision, scheduleErr error) {
+	target := codexDiagnosticTarget(ctx)
+	if target > 0 {
+		previousResponseID, sessionHash = "", ""
+		// Even a selection path outside the ordinary candidate list must never forward a probe elsewhere.
+		defer func() {
+			if result != nil && result.Account != nil && (result.Account.ID != target || !result.Account.IsOpenAIOAuthLike()) {
+				if result.ReleaseFunc != nil {
+					result.ReleaseFunc()
+				}
+				result, scheduleDecision, scheduleErr = nil, OpenAIAccountScheduleDecision{}, ErrNoAvailableAccounts
+			}
+		}()
+	}
 	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)
 	ctx = s.withOpenAIGroupPrivacyRequirement(ctx, groupID)
 	// 分组利润控制：唯一文本调度入口的防御性装门。handler 文本
@@ -2368,7 +2381,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	decision := OpenAIAccountScheduleDecision{}
 	preserveStickyBinding := preserveOpenAIGuardianParentBinding(ctx, sessionHash) || openAIImageSizeSpilloverPass(ctx)
 	guardianParentAccountID := int64(0)
-	if strings.TrimSpace(previousResponseID) == "" {
+	if target <= 0 && strings.TrimSpace(previousResponseID) == "" {
 		guardianParentAccountID = s.resolveOpenAIGuardianParentAccountID(ctx, groupID)
 	}
 	scheduler := s.getOpenAIAccountScheduler(ctx)

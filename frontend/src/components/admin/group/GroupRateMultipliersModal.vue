@@ -63,7 +63,7 @@
           <button
             type="button"
             class="btn btn-primary shrink-0"
-            :disabled="!selectedUser || newRate == null || newRate <= 0"
+            :disabled="!selectedUser || !isValidRate(newRate)"
             @click="handleAddLocal"
           >
             {{ t('common.add') }}
@@ -87,7 +87,7 @@
             <button
               type="button"
               class="btn btn-primary btn-sm shrink-0 px-2.5 py-1 text-xs"
-              :disabled="!batchFactor || batchFactor <= 0"
+              :disabled="!isValidRate(batchFactor)"
               @click="applyBatchFactor"
             >
               {{ t('admin.groups.applyMultiplier') }}
@@ -166,7 +166,7 @@
                       <input
                         type="number"
                         step="0.001"
-                        min="0.001"
+                        min="0"
                         autocomplete="off"
                         :value="entry.rate_multiplier ?? ''"
                         :placeholder="String(props.group?.rate_multiplier ?? 1)"
@@ -279,6 +279,9 @@ const currentPage = ref(1)
 const pageSize = ref(10)
 const batchFactor = ref<number | null>(null)
 
+const isValidRate = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0
+
 let searchTimeout: ReturnType<typeof setTimeout>
 let loadVersion = 0
 
@@ -293,13 +296,13 @@ const platformColorClass = computed(() => {
 
 // 是否显示"最终倍率"预览列
 const showFinalRate = computed(() => {
-  return batchFactor.value != null && batchFactor.value > 0 && batchFactor.value !== 1
+  return isValidRate(batchFactor.value) && batchFactor.value !== 1
 })
 
 // 计算最终倍率预览
 const computeFinalRate = (rate: number | null | undefined) => {
   const base = rate ?? props.group?.rate_multiplier ?? 1
-  if (!batchFactor.value) return base
+  if (!isValidRate(batchFactor.value)) return base
   return parseFloat((base * batchFactor.value).toFixed(6))
 }
 
@@ -394,7 +397,7 @@ const selectUser = (user: AdminUser) => {
 
 // 本地添加（或覆盖已有用户）
 const handleAddLocal = () => {
-  if (!selectedUser.value || newRate.value == null || newRate.value <= 0) return
+  if (!selectedUser.value || !isValidRate(newRate.value)) return
   const user = selectedUser.value
   const idx = localEntries.value.findIndex(e => e.user_id === user.id)
   const entry: LocalEntry = {
@@ -426,7 +429,7 @@ const updateLocalRate = (userId: number, value: string) => {
     return
   }
   const num = parseFloat(value)
-  if (!Number.isFinite(num) || num <= 0) return
+  if (!isValidRate(num)) return
   entry.rate_multiplier = num
 }
 
@@ -438,7 +441,7 @@ const removeLocal = (userId: number) => {
 
 // 批量乘数应用到本地
 const applyBatchFactor = () => {
-  if (!batchFactor.value || batchFactor.value <= 0) return
+  if (!isValidRate(batchFactor.value)) return
   for (const entry of localEntries.value) {
     if (entry.rate_multiplier != null) {
       entry.rate_multiplier = parseFloat((entry.rate_multiplier * batchFactor.value).toFixed(6))

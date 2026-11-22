@@ -223,3 +223,18 @@ func TestAdminService_BatchSetGroupRPMOverrides(t *testing.T) {
 		require.Zero(t, repo.rpmSyncedGroupID)
 	})
 }
+
+func TestAdminService_BatchSetGroupRateMultipliers_ZeroAndInvalid(t *testing.T) {
+	for _, rate := range []float64{0, 0.25, 1} {
+		repo := &userGroupRateRepoStubForGroupRate{}
+		svc := &adminServiceImpl{userGroupRateRepo: repo}
+		entries := []GroupRateMultiplierInput{{UserID: 7, RateMultiplier: rate}}
+		require.NoError(t, svc.BatchSetGroupRateMultipliers(context.Background(), 10, entries))
+		require.Equal(t, entries, repo.syncedEntries)
+	}
+	repo := &userGroupRateRepoStubForGroupRate{}
+	svc := &adminServiceImpl{userGroupRateRepo: repo}
+	require.Error(t, svc.BatchSetGroupRateMultipliers(context.Background(), 10,
+		[]GroupRateMultiplierInput{{UserID: 7, RateMultiplier: -1}}))
+	require.Empty(t, repo.syncedEntries)
+}

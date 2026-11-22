@@ -1,6 +1,9 @@
 package service
 
-import "context"
+import (
+	"context"
+	"math"
+)
 
 // UserGroupRateEntry 分组下用户专属倍率/RPM 条目。
 // RateMultiplier 与 RPMOverride 均为指针以支持"未设置"语义（NULL）。
@@ -60,4 +63,9 @@ type UserGroupRateRepository interface {
 
 	// DeleteByUserID 删除指定用户的所有专属条目（用户删除时调用）
 	DeleteByUserID(ctx context.Context, userID int64) error
+}
+
+// Zero is an explicit free override; nil remains the group-default sentinel.
+func validUserGroupRateMultiplier(rate float64) bool {
+	return rate >= 0 && !math.IsNaN(rate) && !math.IsInf(rate, 0)
 }

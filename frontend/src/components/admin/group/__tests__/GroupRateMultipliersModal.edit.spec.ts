@@ -29,14 +29,14 @@ async function openEditor() {
 }
 
 describe('group rate multiplier edits', () => {
-  it.each(['0', '-1'])('does not stage invalid custom rate %s', async (value) => {
+  it.each(['-1'])('does not stage invalid custom rate %s', async (value) => {
     const wrapper = await openEditor()
     await wrapper.get('tbody input[type="number"]').setValue(value)
     expect(wrapper.findAll('button').some(button => button.text() === 'common.save')).toBe(false)
     expect(mocks.batchSetGroupRateMultipliers).not.toHaveBeenCalled()
   })
 
-  it.each([['0.5', 0.5], ['1e-3', 0.001]])('saves positive rate %s', async (value, expected) => {
+  it.each([['0', 0], ['0.5', 0.5], ['1e-3', 0.001]])('saves non-negative rate %s', async (value, expected) => {
     const wrapper = await openEditor()
     await wrapper.get('tbody input[type="number"]').setValue(value)
     await wrapper.findAll('button').find(button => button.text() === 'common.save')!.trigger('click')
@@ -49,4 +49,15 @@ describe('group rate multiplier edits', () => {
     await wrapper.findAll('button').find(button => button.text() === 'common.save')!.trigger('click')
     expect(mocks.batchSetGroupRateMultipliers).toHaveBeenCalledWith(1, [])
   })
+})
+
+it('applies a zero batch factor and saves an explicit free override', async () => {
+  const wrapper = await openEditor()
+  await wrapper.get('input[placeholder="0.5"]').setValue('0')
+  const apply = wrapper.findAll('button').find(button => button.text() === 'admin.groups.applyMultiplier')!
+  expect(apply.attributes('disabled')).toBeUndefined()
+  expect(wrapper.text()).toContain('admin.groups.finalRate')
+  await apply.trigger('click')
+  await wrapper.findAll('button').find(button => button.text() === 'common.save')!.trigger('click')
+  expect(mocks.batchSetGroupRateMultipliers).toHaveBeenCalledWith(1, [{ user_id: 7, rate_multiplier: 0 }])
 })
