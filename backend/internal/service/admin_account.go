@@ -507,6 +507,12 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := ValidateUpstreamRequestIDHeaderExtra(accountExtra); err != nil {
 		return nil, err
 	}
+	if err := ValidateOpenAIRequestTimezoneExtra(input.Platform, accountExtra); err != nil {
+		return nil, err
+	}
+	if accountExtra != nil {
+		preserveOpenAIRequestTimezoneDetection(nil, accountExtra)
+	}
 
 	// 绑定分组
 	groupIDs := input.GroupIDs
@@ -563,6 +569,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	}
 
 	AfterAccountCommit(ctx, func(_ context.Context) {
+		s.scheduleOpenAIRequestTimezoneDetection(account)
 		// OAuth 账号：创建后异步设置隐私。
 		// 使用 Ensure（幂等）而非 Force：新建账号 Extra 为空时效果相同，但更安全。
 		if account.Type == AccountTypeOAuth {
@@ -653,6 +660,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 	}
 	wasOveragesEnabled := account.IsOveragesEnabled()
+	previousProxyID := account.ProxyID
+	previousTimezoneMode := account.OpenAIRequestTimezoneMode()
+	_, hadTimezoneDetection := account.Extra[openAIRequestTimezoneDetectedExtraKey]
 
 	if input.Name != "" {
 		account.Name = input.Name
@@ -738,6 +748,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 				normalizedExtra[key] = v
 			}
 		}
+		preserveOpenAIRequestTimezoneDetection(account.Extra, normalizedExtra)
 		normalizedExtra = prepareCodexFingerprintExtraForUpdate(account, normalizedExtra)
 		account.Extra = normalizedExtra
 		if account.Platform == PlatformAntigravity && wasOveragesEnabled && !account.IsOveragesEnabled() {
@@ -750,6 +761,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		if account.Platform == PlatformAntigravity && !wasOveragesEnabled && account.IsOveragesEnabled() {
 			delete(account.Extra, modelRateLimitsKey)
 			delete(account.Extra, "antigravity_credits_overages") // 清理旧版 overages 运行态
+		}
+		if err := ValidateOpenAIRequestTimezoneExtra(account.Platform, account.Extra); err != nil {
+			return nil, err
 		}
 		// 校验并预计算固定时间重置的下次重置时间
 		if err := ValidateQuotaResetConfig(account.Extra); err != nil {
@@ -965,6 +979,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err != nil {
 		return nil, err
 	}
+	if !sameProxyID(previousProxyID, updated.ProxyID) || previousTimezoneMode != updated.OpenAIRequestTimezoneMode() || !hadTimezoneDetection {
+		s.scheduleOpenAIRequestTimezoneDetection(updated)
+	}
 	return updated, nil
 }
 
@@ -982,6 +999,7 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	delete(updates, OllamaCloudUsageSnapshotExtraKey)
 	delete(updates, OpenCodeGoUsageAutoRefreshExtraKey)
 	delete(updates, OpenCodeGoUsageSnapshotExtraKey)
+	delete(updates, openAIRequestTimezoneDetectedExtraKey)
 	if _, exists := updates[openAILongContextBillingEnabledKey]; exists {
 		account, err := s.accountRepo.GetByID(ctx, id)
 		if err != nil {
@@ -1012,6 +1030,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	delete(input.Extra, OllamaCloudUsageSnapshotExtraKey)
 	delete(input.Extra, OpenCodeGoUsageAutoRefreshExtraKey)
 	delete(input.Extra, OpenCodeGoUsageSnapshotExtraKey)
+	delete(input.Extra, openAIRequestTimezoneDetectedExtraKey)
 
 	if len(input.AccountIDs) == 0 && input.Filters != nil {
 		accountIDs, err := s.resolveBulkUpdateTargetIDs(ctx, input.Filters)
@@ -1238,6 +1257,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 				return nil, err
 			}
 		}
+		s.scheduleOpenAIRequestTimezoneDetectionByIDs(ctx, input.AccountIDs)
 	}
 
 	// Handle group bindings per account (requires individual operations).
@@ -1416,6 +1436,7 @@ func (s *adminServiceImpl) RevertAccountProxyFallback(ctx context.Context, id in
 	if err != nil {
 		return fmt.Errorf("get account after proxy revert: %w", err)
 	}
+	s.scheduleOpenAIRequestTimezoneDetection(account)
 	return s.propagateProxyToShadows(ctx, id, account.ProxyID)
 }
 

@@ -31,13 +31,16 @@ type updateServiceGitHubClientStub struct {
 	release        *GitHubRelease
 	recentReleases []*GitHubRelease
 	recentErr      error
+	lastRepo       string
 }
 
-func (s *updateServiceGitHubClientStub) FetchLatestRelease(context.Context, string) (*GitHubRelease, error) {
+func (s *updateServiceGitHubClientStub) FetchLatestRelease(_ context.Context, repo string) (*GitHubRelease, error) {
+	s.lastRepo = repo
 	return s.release, nil
 }
 
-func (s *updateServiceGitHubClientStub) FetchRecentReleases(context.Context, string, int) ([]*GitHubRelease, error) {
+func (s *updateServiceGitHubClientStub) FetchRecentReleases(_ context.Context, repo string, _ int) ([]*GitHubRelease, error) {
+	s.lastRepo = repo
 	return s.recentReleases, s.recentErr
 }
 
@@ -184,4 +187,28 @@ func TestUpdateServiceRollbackToVersionAcceptsVPrefix(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrRollbackVersionNotAllowed)
 	require.Contains(t, err.Error(), "no compatible release found")
+}
+
+func TestUpdateServiceUsesForkRepoAndInvalidatesForeignRepoCache(t *testing.T) {
+	t.Setenv("UPDATE_GITHUB_REPO", "")
+	cache := &updateServiceCacheStub{
+		data: `{"repo":"Wei-Shaw/sub2api","latest":"0.9.9","timestamp":9999999999}`,
+	}
+	client := &updateServiceGitHubClientStub{
+		release: &GitHubRelease{TagName: "v0.2.25", Name: "v0.2.25"},
+	}
+	svc := NewUpdateService(cache, client, "0.2.25-custom", "release")
+
+	info, err := svc.CheckUpdate(context.Background(), false)
+	require.NoError(t, err)
+	require.Equal(t, "cewly/sub2api", client.lastRepo)
+	require.False(t, info.Cached)
+	require.False(t, info.HasUpdate)
+	require.Equal(t, "0.2.25", info.LatestVersion)
+
+	t.Setenv("UPDATE_GITHUB_REPO", "example/custom-sub2api")
+	info, err = svc.CheckUpdate(context.Background(), false)
+	require.NoError(t, err)
+	require.Equal(t, "example/custom-sub2api", client.lastRepo)
+	require.False(t, info.Cached)
 }

@@ -1151,6 +1151,16 @@ export async function refreshOpenCodeGoUsage(id: number): Promise<OpenCodeGoUsag
   return data
 }
 
+export async function getOpenAIRequestTimezones(): Promise<{ default: string; timezones: string[] }> {
+  const { data } = await apiClient.get<{ default: string; timezones: string[] }>('/admin/accounts/openai-request-timezones')
+  return data
+}
+
+export async function detectOpenAIRequestTimezone(id: number): Promise<Account> {
+  const { data } = await apiClient.post<Account>(`/admin/accounts/${id}/openai-request-timezone/detect`)
+  return data
+}
+
 export const accountsAPI = {
   list,
   listWithEtag,
@@ -1220,7 +1230,9 @@ export const accountsAPI = {
   updateOpenCodeGoUsageSettings,
   getOpenCodeGoUsage,
   setOpenCodeGoUsageAutoRefresh,
-  refreshOpenCodeGoUsage
+  refreshOpenCodeGoUsage,
+  getOpenAIRequestTimezones,
+  detectOpenAIRequestTimezone
 }
 
 export default accountsAPI

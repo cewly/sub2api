@@ -1265,6 +1265,19 @@ export interface GrokModelDiagnostics {
   mappings: GrokModelDiagnosticItem[]
 }
 
+export type OpenAIRequestTimezoneMode = 'fixed' | 'follow_proxy'
+
+export interface OpenAIRequestTimezoneDetection {
+  ip?: string
+  country?: string
+  region?: string
+  city?: string
+  timezone?: string
+  proxy_id?: number
+  detected_at: string
+  error?: string
+}
+
 export interface Account {
   id: number
   name: string
@@ -1281,6 +1294,9 @@ export interface Account {
   opencode_go_usage?: OpenCodeGoUsageState
   // Extra fields including Codex usage, OpenAI compact capability, and model-level rate limits.
   extra?: (CodexUsageSnapshot & OpenAICompactState & {
+    openai_request_timezone?: string
+    openai_request_timezone_mode?: OpenAIRequestTimezoneMode
+    openai_request_timezone_detected?: OpenAIRequestTimezoneDetection
     model_rate_limits?: Record<string, { rate_limited_at: string; rate_limit_reset_at: string }>
     antigravity_credits_overages?: Record<string, { activated_at: string; active_until: string }>
     upstream_billing_probe_enabled?: boolean
