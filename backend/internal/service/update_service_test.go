@@ -53,6 +53,7 @@ func (s *updateServiceGitHubClientStub) FetchChecksumFile(context.Context, strin
 }
 
 func TestUpdateServicePerformUpdateNoUpdateReturnsSentinel(t *testing.T) {
+	t.Setenv("UPDATE_GITHUB_BRANCH", "")
 	svc := NewUpdateService(
 		&updateServiceCacheStub{},
 		&updateServiceGitHubClientStub{
@@ -72,7 +73,9 @@ func TestUpdateServicePerformUpdateNoUpdateReturnsSentinel(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoUpdateAvailable)
 }
 
-func newRollbackTestService(current string, releases []*GitHubRelease) *UpdateService {
+func newRollbackTestService(t *testing.T, current string, releases []*GitHubRelease) *UpdateService {
+	t.Helper()
+	t.Setenv("UPDATE_GITHUB_BRANCH", "")
 	return NewUpdateService(
 		&updateServiceCacheStub{},
 		&updateServiceGitHubClientStub{recentReleases: releases},
@@ -93,7 +96,7 @@ func TestUpdateServiceListRollbackVersionsFiltersAndCaps(t *testing.T) {
 		{TagName: "v0.1.143", PublishedAt: "2026-07-04T00:00:00Z"},
 		{TagName: "v0.1.142", PublishedAt: "2026-07-03T00:00:00Z"}, // beyond cap of 3: excluded
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService(t, "0.1.147", releases)
 
 	versions, err := svc.ListRollbackVersions(context.Background())
 
@@ -110,7 +113,7 @@ func TestUpdateServiceListRollbackVersionsSortsUnorderedInput(t *testing.T) {
 		{TagName: "v0.1.146"},
 		{TagName: "v0.1.145"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService(t, "0.1.147", releases)
 
 	versions, err := svc.ListRollbackVersions(context.Background())
 
@@ -126,7 +129,7 @@ func TestUpdateServiceListRollbackVersionsEmptyWhenNoneOlder(t *testing.T) {
 		{TagName: "v0.1.147"},
 		{TagName: "v0.1.148"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService(t, "0.1.147", releases)
 
 	versions, err := svc.ListRollbackVersions(context.Background())
 
@@ -158,7 +161,7 @@ func TestUpdateServiceRollbackToVersionRejectsDisallowedTargets(t *testing.T) {
 		{TagName: "v0.1.143"},
 		{TagName: "v0.1.142"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService(t, "0.1.147", releases)
 
 	for _, target := range []string{
 		"",         // empty
@@ -180,7 +183,7 @@ func TestUpdateServiceRollbackToVersionAcceptsVPrefix(t *testing.T) {
 		{TagName: "v0.1.147"},
 		{TagName: "v0.1.146"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService(t, "0.1.147", releases)
 
 	err := svc.RollbackToVersion(context.Background(), "v0.1.146")
 
@@ -189,13 +192,17 @@ func TestUpdateServiceRollbackToVersionAcceptsVPrefix(t *testing.T) {
 	require.Contains(t, err.Error(), "no compatible release found")
 }
 
-func TestUpdateServiceUsesForkRepoAndInvalidatesForeignRepoCache(t *testing.T) {
+func TestUpdateServiceUsesForkRepoAndBranchFiltering(t *testing.T) {
 	t.Setenv("UPDATE_GITHUB_REPO", "")
 	cache := &updateServiceCacheStub{
-		data: `{"repo":"Wei-Shaw/sub2api","latest":"0.9.9","timestamp":9999999999}`,
+		data: `{"repo":"cewly/sub2api","branch":"main","latest":"0.9.9","timestamp":9999999999}`,
 	}
 	client := &updateServiceGitHubClientStub{
-		release: &GitHubRelease{TagName: "v0.2.25", Name: "v0.2.25"},
+		recentReleases: []*GitHubRelease{
+			{TagName: "v0.2.26", TargetCommitish: "main", Name: "upstream main release"},
+			{TagName: "v0.2.25-custom.2", TargetCommitish: "custom", Name: "custom branch hotfix", HTMLURL: "https://github.com/cewly/sub2api/releases/tag/v0.2.25-custom.2"},
+			{TagName: "v0.2.24-custom", TargetCommitish: "custom", Name: "older custom release"},
+		},
 	}
 	svc := NewUpdateService(cache, client, "0.2.25-custom", "release")
 
@@ -203,12 +210,26 @@ func TestUpdateServiceUsesForkRepoAndInvalidatesForeignRepoCache(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "cewly/sub2api", client.lastRepo)
 	require.False(t, info.Cached)
-	require.False(t, info.HasUpdate)
-	require.Equal(t, "0.2.25", info.LatestVersion)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, "0.2.25-custom.2", info.LatestVersion)
 
-	t.Setenv("UPDATE_GITHUB_REPO", "example/custom-sub2api")
-	info, err = svc.CheckUpdate(context.Background(), false)
+	// Rollback list also excludes main-branch releases.
+	rollbacks, err := svc.ListRollbackVersions(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, "example/custom-sub2api", client.lastRepo)
-	require.False(t, info.Cached)
+	require.Len(t, rollbacks, 1)
+	require.Equal(t, "0.2.24-custom", rollbacks[0].Version)
+
+	// When no release matches the configured branch, report up-to-date with branch link.
+	emptyClient := &updateServiceGitHubClientStub{
+		recentReleases: []*GitHubRelease{
+			{TagName: "v0.2.26", TargetCommitish: "main"},
+		},
+	}
+	emptySvc := NewUpdateService(&updateServiceCacheStub{}, emptyClient, "0.2.25-custom", "release")
+	info, err = emptySvc.CheckUpdate(context.Background(), true)
+	require.NoError(t, err)
+	require.False(t, info.HasUpdate)
+	require.Equal(t, "0.2.25-custom", info.LatestVersion)
+	require.NotNil(t, info.ReleaseInfo)
+	require.Equal(t, "https://github.com/cewly/sub2api/tree/custom", info.ReleaseInfo.HTMLURL)
 }

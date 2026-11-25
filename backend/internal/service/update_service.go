@@ -31,6 +31,7 @@ const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
 	githubRepo     = "cewly/sub2api"
+	githubBranch   = "custom"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
@@ -41,8 +42,8 @@ const (
 
 	// Rollback: expose at most the 3 most recent versions older than current
 	maxRollbackVersions = 3
-	// Fetch a few extra releases so filtering (current/newer/prerelease) still leaves enough candidates
-	rollbackFetchPageSize = 15
+	// Fetch extra releases so branch/prerelease filtering still leaves enough candidates
+	rollbackFetchPageSize = 30
 )
 
 // UpdateCache defines cache operations for update service
@@ -106,14 +107,15 @@ type Asset struct {
 
 // GitHubRelease represents GitHub API response
 type GitHubRelease struct {
-	TagName     string        `json:"tag_name"`
-	Name        string        `json:"name"`
-	Body        string        `json:"body"`
-	PublishedAt string        `json:"published_at"`
-	HTMLURL     string        `json:"html_url"`
-	Draft       bool          `json:"draft"`
-	Prerelease  bool          `json:"prerelease"`
-	Assets      []GitHubAsset `json:"assets"`
+	TagName         string        `json:"tag_name"`
+	TargetCommitish string        `json:"target_commitish"`
+	Name            string        `json:"name"`
+	Body            string        `json:"body"`
+	PublishedAt     string        `json:"published_at"`
+	HTMLURL         string        `json:"html_url"`
+	Draft           bool          `json:"draft"`
+	Prerelease      bool          `json:"prerelease"`
+	Assets          []GitHubAsset `json:"assets"`
 }
 
 // RollbackVersion describes a release version the system can roll back to
@@ -367,10 +369,40 @@ func resolveUpdateGitHubRepo() string {
 	return githubRepo
 }
 
+func resolveUpdateGitHubBranch() string {
+	if branch, ok := os.LookupEnv("UPDATE_GITHUB_BRANCH"); ok {
+		return strings.TrimSpace(branch)
+	}
+	return githubBranch
+}
+
+func releaseMatchesBranch(r *GitHubRelease, branch string) bool {
+	if r == nil {
+		return false
+	}
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(r.TargetCommitish), branch) {
+		return true
+	}
+	tag := strings.ToLower(strings.TrimSpace(r.TagName))
+	marker := "-" + strings.ToLower(branch)
+	idx := strings.Index(tag, marker)
+	if idx < 0 {
+		return false
+	}
+	rest := tag[idx+len(marker):]
+	return rest == "" || rest[0] == '.' || rest[0] == '-'
+}
+
 // fetchRollbackCandidates fetches recent releases and keeps the newest
 // maxRollbackVersions entries strictly older than the current version.
 func (s *UpdateService) fetchRollbackCandidates(ctx context.Context) ([]*GitHubRelease, error) {
-	releases, err := s.githubClient.FetchRecentReleases(ctx, resolveUpdateGitHubRepo(), rollbackFetchPageSize)
+	repo := resolveUpdateGitHubRepo()
+	branch := resolveUpdateGitHubBranch()
+	releases, err := s.githubClient.FetchRecentReleases(ctx, repo, rollbackFetchPageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +410,7 @@ func (s *UpdateService) fetchRollbackCandidates(ctx context.Context) ([]*GitHubR
 	seen := make(map[string]bool, len(releases))
 	candidates := make([]*GitHubRelease, 0, maxRollbackVersions)
 	for _, r := range releases {
-		if r == nil || r.Draft || r.Prerelease {
+		if r == nil || r.Draft || r.Prerelease || !releaseMatchesBranch(r, branch) {
 			continue
 		}
 		v := strings.TrimPrefix(r.TagName, "v")
@@ -407,9 +439,42 @@ func (s *UpdateService) fetchRollbackCandidates(ctx context.Context) ([]*GitHubR
 }
 
 func (s *UpdateService) fetchLatestRelease(ctx context.Context) (*UpdateInfo, error) {
-	release, err := s.githubClient.FetchLatestRelease(ctx, resolveUpdateGitHubRepo())
-	if err != nil {
-		return nil, err
+	repo := resolveUpdateGitHubRepo()
+	branch := resolveUpdateGitHubBranch()
+
+	var release *GitHubRelease
+	if branch == "" {
+		var err error
+		release, err = s.githubClient.FetchLatestRelease(ctx, repo)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		releases, err := s.githubClient.FetchRecentReleases(ctx, repo, rollbackFetchPageSize)
+		if err != nil {
+			return nil, err
+		}
+		for _, candidate := range releases {
+			if candidate == nil || candidate.Draft || candidate.Prerelease || !releaseMatchesBranch(candidate, branch) {
+				continue
+			}
+			if release == nil || compareVersions(strings.TrimPrefix(candidate.TagName, "v"), strings.TrimPrefix(release.TagName, "v")) > 0 {
+				release = candidate
+			}
+		}
+		if release == nil {
+			return &UpdateInfo{
+				CurrentVersion: s.currentVersion,
+				LatestVersion:  s.currentVersion,
+				HasUpdate:      false,
+				ReleaseInfo: &ReleaseInfo{
+					Name:    fmt.Sprintf("%s (%s)", repo, branch),
+					HTMLURL: fmt.Sprintf("https://github.com/%s/tree/%s", repo, branch),
+				},
+				Cached:    false,
+				BuildType: s.buildType,
+			}, nil
+		}
 	}
 
 	latestVersion := strings.TrimPrefix(release.TagName, "v")
@@ -608,6 +673,7 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 
 	var cached struct {
 		Repo        string       `json:"repo"`
+		Branch      string       `json:"branch"`
 		Latest      string       `json:"latest"`
 		ReleaseInfo *ReleaseInfo `json:"release_info"`
 		Timestamp   int64        `json:"timestamp"`
@@ -616,8 +682,8 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 		return nil, err
 	}
 
-	if cached.Repo != resolveUpdateGitHubRepo() {
-		return nil, fmt.Errorf("cache repo mismatch")
+	if cached.Repo != resolveUpdateGitHubRepo() || cached.Branch != resolveUpdateGitHubBranch() {
+		return nil, fmt.Errorf("cache source mismatch")
 	}
 
 	if time.Now().Unix()-cached.Timestamp > updateCacheTTL {
@@ -637,11 +703,13 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 func (s *UpdateService) saveToCache(ctx context.Context, info *UpdateInfo) {
 	cacheData := struct {
 		Repo        string       `json:"repo"`
+		Branch      string       `json:"branch"`
 		Latest      string       `json:"latest"`
 		ReleaseInfo *ReleaseInfo `json:"release_info"`
 		Timestamp   int64        `json:"timestamp"`
 	}{
 		Repo:        resolveUpdateGitHubRepo(),
+		Branch:      resolveUpdateGitHubBranch(),
 		Latest:      info.LatestVersion,
 		ReleaseInfo: info.ReleaseInfo,
 		Timestamp:   time.Now().Unix(),
@@ -651,7 +719,8 @@ func (s *UpdateService) saveToCache(ctx context.Context, info *UpdateInfo) {
 	_ = s.cache.SetUpdateInfo(ctx, string(data), time.Duration(updateCacheTTL)*time.Second)
 }
 
-// compareVersions compares two semantic versions
+// compareVersions compares two semantic versions, including optional numeric
+// branch revision suffixes such as "0.2.25-custom.2" vs "0.2.25-custom.1".
 func compareVersions(current, latest string) int {
 	currentParts := parseVersion(current)
 	latestParts := parseVersion(latest)
@@ -663,6 +732,31 @@ func compareVersions(current, latest string) int {
 		if currentParts[i] > latestParts[i] {
 			return 1
 		}
+	}
+	currentRev := parseBranchRevision(current)
+	latestRev := parseBranchRevision(latest)
+	if currentRev < latestRev {
+		return -1
+	}
+	if currentRev > latestRev {
+		return 1
+	}
+	return 0
+}
+
+func parseBranchRevision(v string) int {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	idx := strings.IndexByte(v, '-')
+	if idx == -1 {
+		return 0
+	}
+	suffix := v[idx+1:]
+	dotIdx := strings.LastIndexByte(suffix, '.')
+	if dotIdx == -1 || dotIdx == len(suffix)-1 {
+		return 0
+	}
+	if rev, err := strconv.Atoi(suffix[dotIdx+1:]); err == nil && rev > 0 {
+		return rev
 	}
 	return 0
 }
