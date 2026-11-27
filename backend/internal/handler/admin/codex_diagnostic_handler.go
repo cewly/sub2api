@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -257,12 +258,20 @@ func (h *AccountHandler) diagnoseCodexModels(c *gin.Context, generateChallenge f
 		item.ParsedCount = prediction.ParsedCount
 		if predictErr != nil {
 			item.Status = "uncertain"
-			item.Reason = "insufficient_numbers"
+			if errors.Is(predictErr, service.ErrModelTraceNotModelSequence) {
+				item.Reason = "not_model_sequence"
+			} else {
+				item.Reason = "insufficient_numbers"
+			}
 			results = append(results, item)
 			continue
 		}
-		item.PredictedModel, item.Probability = prediction.Model, prediction.Probability
-		if prediction.Model == model {
+		item.PredictedModel = prediction.DisplayName
+		if item.PredictedModel == "" {
+			item.PredictedModel = prediction.Model
+		}
+		item.Probability = prediction.Probability
+		if service.ModelTraceMatchesTarget(model, prediction.Model) {
 			item.Status = "normal"
 		} else {
 			item.Status = "degraded"

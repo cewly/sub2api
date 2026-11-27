@@ -42,6 +42,9 @@ func NewCodexDiagnosticRequest(ctx context.Context, model string, challenge Mode
 		"stream":       true,
 		"store":        false,
 		"instructions": "Answer the user's request directly without using tools.",
+		"reasoning": map[string]any{
+			"effort": "low",
+		},
 		"input": []map[string]any{{
 			"role": "user",
 			"content": []map[string]string{{
