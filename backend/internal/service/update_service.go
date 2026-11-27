@@ -720,7 +720,7 @@ func (s *UpdateService) saveToCache(ctx context.Context, info *UpdateInfo) {
 }
 
 // compareVersions compares two semantic versions, including optional numeric
-// branch revision suffixes such as "0.2.25-custom.2" vs "0.2.25-custom.1".
+// branch revision suffixes such as "0.2.25-custom.20261127.2" vs "0.2.25-custom.20261127".
 func compareVersions(current, latest string) int {
 	currentParts := parseVersion(current)
 	latestParts := parseVersion(latest)
@@ -733,32 +733,46 @@ func compareVersions(current, latest string) int {
 			return 1
 		}
 	}
-	currentRev := parseBranchRevision(current)
-	latestRev := parseBranchRevision(latest)
-	if currentRev < latestRev {
-		return -1
-	}
-	if currentRev > latestRev {
-		return 1
+	currentRevs := parseBranchRevisions(current)
+	latestRevs := parseBranchRevisions(latest)
+	maxLen := max(len(currentRevs), len(latestRevs))
+	for i := 0; i < maxLen; i++ {
+		c, l := 0, 0
+		if i < len(currentRevs) {
+			c = currentRevs[i]
+		}
+		if i < len(latestRevs) {
+			l = latestRevs[i]
+		}
+		if c < l {
+			return -1
+		}
+		if c > l {
+			return 1
+		}
 	}
 	return 0
 }
 
-func parseBranchRevision(v string) int {
+func parseBranchRevisions(v string) []int {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
 	idx := strings.IndexByte(v, '-')
 	if idx == -1 {
-		return 0
+		return nil
 	}
-	suffix := v[idx+1:]
-	dotIdx := strings.LastIndexByte(suffix, '.')
-	if dotIdx == -1 || dotIdx == len(suffix)-1 {
-		return 0
+	segments := strings.Split(v[idx+1:], ".")
+	if len(segments) <= 1 {
+		return nil
 	}
-	if rev, err := strconv.Atoi(suffix[dotIdx+1:]); err == nil && rev > 0 {
-		return rev
+	revs := make([]int, 0, len(segments)-1)
+	for _, seg := range segments[1:] {
+		rev, err := strconv.Atoi(seg)
+		if err != nil || rev < 0 {
+			return nil
+		}
+		revs = append(revs, rev)
 	}
-	return 0
+	return revs
 }
 
 func parseVersion(v string) [3]int {

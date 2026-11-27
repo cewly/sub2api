@@ -233,3 +233,11 @@ func TestUpdateServiceUsesForkRepoAndBranchFiltering(t *testing.T) {
 	require.NotNil(t, info.ReleaseInfo)
 	require.Equal(t, "https://github.com/cewly/sub2api/tree/custom", info.ReleaseInfo.HTMLURL)
 }
+
+func TestCompareVersionsDateAndMultiSegmentCustomRevisions(t *testing.T) {
+	require.Equal(t, -1, compareVersions("0.2.25", "0.2.25-custom.20261127"))
+	require.Equal(t, -1, compareVersions("0.2.25-custom.20261127", "0.2.25-custom.20261127.2"))
+	require.Equal(t, -1, compareVersions("0.2.25-custom.20261127.2", "0.2.25-custom.20261128"))
+	require.Equal(t, -1, compareVersions("0.2.25-custom.20261128", "0.2.26-custom.20261127"))
+	require.Equal(t, 0, compareVersions("0.2.25-custom.20261127", "v0.2.25-custom.20261127"))
+}

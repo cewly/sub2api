@@ -377,7 +377,8 @@ jobs:
 
   sync-version-file:
     needs: [prepare, release]
-    if: ${{ needs.release.result == 'success' && needs.prepare.outputs.dry_run != 'true' }}
+    # Keep fork's main branch strictly mirrored to upstream/main; never commit VERSION bumps for custom releases.
+    if: ${{ needs.release.result == 'success' && needs.prepare.outputs.dry_run != 'true' && !contains(needs.prepare.outputs.tag, '-custom') && github.repository == 'Wei-Shaw/sub2api' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
