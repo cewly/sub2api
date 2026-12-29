@@ -240,6 +240,10 @@ Nginx drops headers containing underscores by default (e.g. `session_id`), which
 
 ---
 
+## Codex usage API
+
+See [GET /v1/codex/usage and CC Switch configuration](docs/CODEX_USAGE_API.md) for usage windows on single-account groups.
+
 ## Deployment
 
 ### Method 1: Script Installation (Recommended)

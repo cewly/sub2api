@@ -240,6 +240,10 @@ underscores_in_headers on;
 
 Nginx 默认会丢弃名称中含下划线的请求头（如 `session_id`），这会导致多账号环境下的粘性会话功能失效。
 
+## Codex 额度查询接口
+
+使用中转 Key 读取单账号分组的 5 小时和 7 天额度，详见 [GET /v1/codex/usage 与 CC Switch 配置](docs/CODEX_USAGE_API.md)。
+
 ## Codex Fast/Flex 策略说明
 
 管理员后台的 `系统设置 -> 网关服务 -> OpenAI Fast/Flex 策略` 只负责处理请求体中的 `service_tier`，不会修改 Codex 客户端的模型目录，也不会让 Codex UI 自动出现 Speed 或 `/fast` 选项。
